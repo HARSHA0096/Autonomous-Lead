@@ -1,0 +1,390 @@
+{
+  "generated_at": "2026-12-18T14:28:10.429320+00:00",
+  "run_summary": {
+    "total_domains": 3,
+    "success": 3,
+    "partial": 0,
+    "failed": 0,
+    "total_llm_requests": 8,
+    "total_input_tokens": 14073,
+    "total_output_tokens": 3567,
+    "total_tokens": 17640,
+    "total_scraping_time_seconds": 256.694,
+    "total_run_time_seconds": 79.092,
+    "estimated_cost_usd": 0.0,
+    "would_be_cost_usd": 0.007177,
+    "free_tier": true
+  },
+  "results": [
+    {
+      "company_name": "Postman",
+      "domain": "postman.com",
+      "company_overview": "Postman is an API platform for building and using APIs. It simplifies each step of the API lifecycle and streams collaboration so you can create better APIs—faster.",
+      "products_services": [
+        "API discovery",
+        "API testing",
+        "API mocking",
+        "API monitoring",
+        "CI integration",
+        "Performance testing",
+        "Context Graph",
+        "Passport (workload authorization)",
+        "Postman CLI",
+        "Postman Skills"
+      ],
+      "target_audience": {
+        "primary_icp": "Developers building and using APIs",
+        "customer_segments": [],
+        "personas": []
+      },
+      "contact_points": {
+        "emails": [
+          "accommodations@postman.com",
+          "info@postman.com",
+          "info-jp@postman.com",
+          "help@postman.com"
+        ],
+        "classified_emails": [
+          {
+            "email": "accommodations@postman.com",
+            "category": "other",
+            "source_url": null
+          },
+          {
+            "email": "info@postman.com",
+            "category": "general",
+            "source_url": "https://www.postman.com/company/contact-us/"
+          },
+          {
+            "email": "info-jp@postman.com",
+            "category": "general",
+            "source_url": "https://www.postman.com/company/contact-us/"
+          },
+          {
+            "email": "help@postman.com",
+            "category": "support",
+            "source_url": "https://www.postman.com/company/contact-sales/"
+          }
+        ],
+        "sales_email": null,
+        "support_email": "help@postman.com",
+        "contact_page": "https://www.postman.com/company/contact-us/",
+        "contact_pages": [
+          "https://www.postman.com/company/contact-us/",
+          "https://www.postman.com/company/contact-sales/"
+        ]
+      },
+      "leadership": [
+        {
+          "name": "Abhinav Asthana",
+          "title": "CEO/Co-Founder",
+          "linkedin_url": "https://www.linkedin.com/in/abhinavasthana",
+          "source_url": "https://www.postman.com/company/press-media/",
+          "evidence": "#### Abhinav Asthana\n\nCEO/Co-Founder"
+        },
+        {
+          "name": "Ankit Sobti",
+          "title": "CTO/Co-Founder",
+          "linkedin_url": "https://www.linkedin.com/in/ankit-sobti",
+          "source_url": "https://www.postman.com/company/press-media/",
+          "evidence": "#### Ankit Sobti\n\nCTO/Co-Founder"
+        },
+        {
+          "name": "Abhijit Kane",
+          "title": "Product Architect/Co-Founder",
+          "linkedin_url": "https://www.linkedin.com/in/abhijitkane",
+          "source_url": "https://www.postman.com/company/press-media/",
+          "evidence": "#### Abhijit Kane\n\nProduct Architect/Co-Founder"
+        }
+      ],
+      "confidence_score": 0.89,
+      "sources": [
+        "https://www.postman.com/",
+        "https://blog.postman.com/",
+        "https://www.postman.com/company/careers/",
+        "https://www.postman.com/company/contact-us/",
+        "https://www.postman.com/company/press-media/",
+        "https://www.postman.com/company/about-postman/",
+        "https://www.postman.com/company/contact-sales/"
+      ],
+      "scraping_status": "success",
+      "errors": [],
+      "confidence_breakdown": {
+        "overview_score": 0.18,
+        "products_score": 0.14,
+        "icp_score": 0.08,
+        "contacts_score": 0.14,
+        "leadership_score": 0.14,
+        "sources_score": 0.21,
+        "access_penalty": 0.0,
+        "attribution_penalty": 0.0,
+        "total_score": 0.89
+      },
+      "truncation": {
+        "was_truncated": false,
+        "original_tokens": 3684,
+        "retained_tokens": 3684,
+        "max_token_budget": 12000,
+        "dropped_pages": [],
+        "trimmed_pages": [],
+        "reason": null
+      },
+      "regex_candidates": {
+        "emails": [
+          "accommodations@postman.com",
+          "info@postman.com",
+          "info-jp@postman.com",
+          "help@postman.com"
+        ],
+        "linkedin_in_urls": [
+          "https://www.linkedin.com/in/abhinavasthana",
+          "https://www.linkedin.com/in/ankit-sobti",
+          "https://www.linkedin.com/in/abhijitkane"
+        ],
+        "linkedin_company_urls": [
+          "https://www.linkedin.com/company/postman-platform"
+        ]
+      },
+      "metrics": {
+        "model_used": "openai/gpt-oss-120b",
+        "llm_requests": 1,
+        "input_tokens": 4703,
+        "output_tokens": 1398,
+        "total_tokens": 6101,
+        "scraping_time_seconds": 120.655,
+        "total_time_seconds": 3.347,
+        "estimated_cost_usd": 0.0,
+        "would_be_cost_usd": 0.002545,
+        "free_tier": true,
+        "cost_note": "Free tier ($0.00 billed; estimated would-be cost at $0.33/1M in, $0.71/1M out: $0.002545)"
+      }
+    },
+    {
+      "company_name": "Supabase",
+      "domain": "supabase.com",
+      "company_overview": "Supabase provides a fully managed Postgres‑based backend platform that includes database, authentication, real‑time APIs, storage, edge functions and vector embeddings. It serves developers and product teams building web, mobile and AI applications, from startups to enterprise innovation teams.",
+      "products_services": [
+        "Managed Postgres database",
+        "Auth (email, magic links, OAuth, SSO, etc.)",
+        "Auto‑generated REST and GraphQL APIs",
+        "Realtime data sync",
+        "Storage (S3‑compatible)",
+        "Edge Functions (Deno)",
+        "Vector embeddings (pgvector)",
+        "Dashboard UI",
+        "SOC 2 & HIPAA compliance"
+      ],
+      "target_audience": {
+        "primary_icp": "Innovation teams and enterprises building AI‑powered applications",
+        "customer_segments": [
+          "Enterprises",
+          "AI builders",
+          "Fintech companies",
+          "Startups",
+          "Citizen developers"
+        ],
+        "personas": [
+          "Developers",
+          "Product managers",
+          "CTOs",
+          "Citizen developers"
+        ]
+      },
+      "contact_points": {
+        "emails": [
+          "privacy@supabase.com",
+          "abuse@supabase.com",
+          "security@supabase.com",
+          "help-events@supabase.com",
+          "legal@supabase.com"
+        ],
+        "classified_emails": [
+          {
+            "email": "privacy@supabase.com",
+            "category": "privacy",
+            "source_url": "https://supabase.com/contact-us"
+          },
+          {
+            "email": "abuse@supabase.com",
+            "category": "security",
+            "source_url": "https://supabase.com/contact-us"
+          },
+          {
+            "email": "security@supabase.com",
+            "category": "security",
+            "source_url": "https://supabase.com/contact-us"
+          },
+          {
+            "email": "help-events@supabase.com",
+            "category": "other",
+            "source_url": "https://supabase.com/contact-us"
+          },
+          {
+            "email": "legal@supabase.com",
+            "category": "legal",
+            "source_url": null
+          }
+        ],
+        "sales_email": null,
+        "support_email": null,
+        "contact_page": "https://supabase.com/contact-us",
+        "contact_pages": [
+          "https://supabase.com/contact-us",
+          "https://supabase.com/contact/sales"
+        ]
+      },
+      "leadership": [],
+      "confidence_score": 0.71,
+      "sources": [
+        "https://supabase.com/",
+        "https://supabase.com/company",
+        "https://supabase.com/contact-us",
+        "https://supabase.com/contact/sales",
+        "https://supabase.com/solutions/innovation-teams",
+        "https://supabase.com/customers",
+        "https://supabase.com/customers/rally"
+      ],
+      "scraping_status": "success",
+      "errors": [
+        "not found on site: leadership"
+      ],
+      "confidence_breakdown": {
+        "overview_score": 0.18,
+        "products_score": 0.14,
+        "icp_score": 0.14,
+        "contacts_score": 0.07,
+        "leadership_score": 0.0,
+        "sources_score": 0.21,
+        "access_penalty": 0.0,
+        "attribution_penalty": 0.03,
+        "total_score": 0.71
+      },
+      "truncation": {
+        "was_truncated": false,
+        "original_tokens": 5367,
+        "retained_tokens": 5367,
+        "max_token_budget": 12000,
+        "dropped_pages": [],
+        "trimmed_pages": [],
+        "reason": null
+      },
+      "regex_candidates": {
+        "emails": [
+          "legal@supabase.com",
+          "privacy@supabase.com",
+          "abuse@supabase.com",
+          "security@supabase.com",
+          "help-events@supabase.com"
+        ],
+        "linkedin_in_urls": [
+          "https://www.linkedin.com/in/david-wilson-285564140",
+          "https://www.linkedin.com/in/thiagoperespm"
+        ],
+        "linkedin_company_urls": [
+          "https://www.linkedin.com/company/supabase"
+        ]
+      },
+      "metrics": {
+        "model_used": "openai/gpt-oss-120b",
+        "llm_requests": 4,
+        "input_tokens": 6253,
+        "output_tokens": 1309,
+        "total_tokens": 7562,
+        "scraping_time_seconds": 74.305,
+        "total_time_seconds": 78.668,
+        "estimated_cost_usd": 0.0,
+        "would_be_cost_usd": 0.002993,
+        "free_tier": true,
+        "cost_note": "Free tier ($0.00 billed; estimated would-be cost at $0.33/1M in, $0.71/1M out: $0.002993)"
+      }
+    },
+    {
+      "company_name": "Vapi",
+      "domain": "vapi.ai",
+      "company_overview": "Vapi provides a unified platform to build, test, and deploy voice AI agents with orchestration, real-time monitoring, and enterprise‑grade configurability. It serves enterprises, including Fortune 100 companies, and developers building voice‑first applications.",
+      "products_services": [
+        "Voice AI platform",
+        "Voice agent orchestration",
+        "Real‑time monitoring",
+        "Enterprise‑grade configurability",
+        "MCP server for AI agents"
+      ],
+      "target_audience": {
+        "primary_icp": "Enterprises requiring scalable voice AI agents",
+        "customer_segments": [
+          "Large enterprises (Fortune 100)",
+          "Mid‑market companies",
+          "Developers building voice agents"
+        ],
+        "personas": [
+          "VP of Software Development",
+          "Chief Product & AI Officer (customer)",
+          "Voice AI expert"
+        ]
+      },
+      "contact_points": {
+        "emails": [],
+        "classified_emails": [],
+        "sales_email": null,
+        "support_email": null,
+        "contact_page": "https://vapi.ai/sales",
+        "contact_pages": [
+          "https://vapi.ai/sales"
+        ]
+      },
+      "leadership": [],
+      "confidence_score": 0.64,
+      "sources": [
+        "https://vapi.ai/",
+        "https://docs.vapi.ai/build-with-your-ai-agent",
+        "https://vapi.ai/sales",
+        "https://vapi.ai/customers"
+      ],
+      "scraping_status": "success",
+      "errors": [
+        "Excluded unverified leadership candidate 'Jason Mitura': https://vapi.ai/: appears inside a customer quote/testimonial without target company affiliation",
+        "not found on site: leadership"
+      ],
+      "confidence_breakdown": {
+        "overview_score": 0.18,
+        "products_score": 0.14,
+        "icp_score": 0.14,
+        "contacts_score": 0.06,
+        "leadership_score": 0.0,
+        "sources_score": 0.17,
+        "access_penalty": 0.0,
+        "attribution_penalty": 0.05,
+        "total_score": 0.64
+      },
+      "truncation": {
+        "was_truncated": false,
+        "original_tokens": 2156,
+        "retained_tokens": 2156,
+        "max_token_budget": 12000,
+        "dropped_pages": [],
+        "trimmed_pages": [],
+        "reason": null
+      },
+      "regex_candidates": {
+        "emails": [],
+        "linkedin_in_urls": [],
+        "linkedin_company_urls": [
+          "https://www.linkedin.com/company/vapi-ai"
+        ]
+      },
+      "metrics": {
+        "model_used": "openai/gpt-oss-120b",
+        "llm_requests": 3,
+        "input_tokens": 3117,
+        "output_tokens": 860,
+        "total_tokens": 3977,
+        "scraping_time_seconds": 61.734,
+        "total_time_seconds": 20.98,
+        "estimated_cost_usd": 0.0,
+        "would_be_cost_usd": 0.001639,
+        "free_tier": true,
+        "cost_note": "Free tier ($0.00 billed; estimated would-be cost at $0.33/1M in, $0.71/1M out: $0.001639)"
+      }
+    }
+  ]
+}
