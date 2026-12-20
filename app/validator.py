@@ -305,6 +305,10 @@ def _verify_leadership_against_pages(
         linkedin_url=member.linkedin_url,
         source_url=best_page_url or member.source_url,
         evidence=member.evidence.strip() if member.evidence and member.evidence.strip() else best_excerpt,
+        evidence_type=member.evidence_type,
+        verification_status="verified",
+        discovery_method=member.discovery_method,
+        identity_verified=True,
     )
     return verified_member, None
 
@@ -348,6 +352,26 @@ def _find_email_source_url(email: str, preprocessed: PreprocessedDomainData | No
     return None
 
 
+def _email_ownership(email: str, domain: str) -> str:
+    email_domain = email.rsplit("@", 1)[-1].lower()
+    domain_clean = domain.lower().strip(".")
+    if email_domain == domain_clean or email_domain.endswith(f".{domain_clean}"):
+        return "first_party"
+    return "third_party"
+
+
+def _find_email_evidence(
+    email: str,
+    preprocessed: PreprocessedDomainData | None,
+) -> tuple[str | None, str | None]:
+    if preprocessed is None:
+        return None, None
+    candidate = preprocessed.candidate_evidence.get(email.lower())
+    if candidate:
+        return candidate.source_url, candidate.evidence_snippet
+    return _find_email_source_url(email, preprocessed), None
+
+
 def validate_and_sanitize_extraction(
     payload: LLMExtractionPayload,
     candidates: RegexCandidates,
@@ -382,26 +406,49 @@ def validate_and_sanitize_extraction(
 
     # 1. Verify LLM emails against candidate set and preserve valid public regex candidates
     verified_emails: list[str] = []
+    third_party_emails: list[str] = []
     for email in payload.contact_points.emails:
         norm = normalize_email(email)
         if norm and norm in allowed_emails:
-            if norm not in verified_emails:
-                verified_emails.append(norm)
+            target = third_party_emails if _email_ownership(norm, payload.domain) == "third_party" else verified_emails
+            if norm not in target:
+                target.append(norm)
         else:
             warnings.append(f"Removed unverified email not in HTML candidates: {email}")
 
     # Preserve any valid public emails discovered in raw HTML that LLM omitted
     for cand_email in candidates.emails:
         norm = normalize_email(cand_email)
-        if norm and norm in allowed_emails and norm not in verified_emails:
-            verified_emails.append(norm)
+        if norm and norm in allowed_emails:
+            target = third_party_emails if _email_ownership(norm, payload.domain) == "third_party" else verified_emails
+            if norm not in target:
+                target.append(norm)
 
     combined_context = preprocessed.combined_text if preprocessed else ""
     classified_emails: list[ClassifiedEmail] = []
+    classified_third_party: list[ClassifiedEmail] = []
     for email in verified_emails:
         category = classify_email(email, context_text=combined_context)
-        src_url = _find_email_source_url(email, preprocessed)
-        classified_emails.append(ClassifiedEmail(email=email, category=category, source_url=src_url))
+        src_url, _ = _find_email_evidence(email, preprocessed)
+        classified_emails.append(
+            ClassifiedEmail(
+                email=email,
+                category=category,
+                source_url=src_url,
+                ownership="first_party",
+            )
+        )
+    for email in third_party_emails:
+        category = classify_email(email, context_text=combined_context)
+        src_url, _ = _find_email_evidence(email, preprocessed)
+        classified_third_party.append(
+            ClassifiedEmail(
+                email=email,
+                category=category,
+                source_url=src_url,
+                ownership="third_party",
+            )
+        )
 
     cat_by_email = {ce.email: ce.category for ce in classified_emails}
 
@@ -451,6 +498,7 @@ def validate_and_sanitize_extraction(
     sanitized_contacts = ContactPoints(
         emails=verified_emails,
         classified_emails=classified_emails,
+        third_party_emails=classified_third_party,
         sales_email=sales_email,
         support_email=support_email,
         contact_page=contact_page,
@@ -477,6 +525,10 @@ def validate_and_sanitize_extraction(
             linkedin_url=verified_li,
             source_url=member.source_url.strip() if member.source_url else None,
             evidence=member.evidence.strip() if member.evidence else None,
+            evidence_type=member.evidence_type,
+            verification_status=member.verification_status,
+            discovery_method=member.discovery_method,
+            identity_verified=member.identity_verified,
         )
 
         verified_member, rejection_msg = _verify_leadership_against_pages(

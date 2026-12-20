@@ -13,7 +13,7 @@ import httpx
 
 from app.browser import BrowserClient
 from config import Settings
-from models.schemas import CrawledPage, CrawlSummary
+from models.schemas import CrawledPage, CrawlSummary, NavigationDecision
 from utils.helpers import (
     canonicalize_url,
     domain_to_https_url,
@@ -24,7 +24,7 @@ from utils.logger import get_logger
 
 logger = get_logger("crawler")
 
-LinkSelectorFn = Callable[[str, list[str], int], Awaitable[list[str]]]
+LinkSelectorFn = Callable[[str, list[str], int, str], Awaitable[list[str]]]
 
 
 async def fetch_robots_parser(
@@ -87,6 +87,37 @@ def heuristic_select_links(
         key=lambda u: (-(url_priority_score(u) + (15 if u in discovered else 0)), len(u), u),
     )
     return scored[:limit]
+
+
+def dynamic_select_links(
+    domain: str,
+    candidates: list[str],
+    limit: int,
+    collected_text: str,
+    discovered_set: set[str] | None = None,
+) -> list[str]:
+    """Prioritize missing information categories using previously collected content."""
+    discovered = discovered_set or set()
+    content = collected_text.lower()
+    missing_categories = {
+        "leadership": "leadership" not in content and "founder" not in content,
+        "about": "about" not in content and "company" not in content,
+        "pricing": "pricing" not in content,
+        "contact": "contact" not in content and "email" not in content,
+        "product": "product" not in content and "service" not in content,
+    }
+
+    def _score(url: str) -> tuple[int, int, str]:
+        score = url_priority_score(url)
+        path = url.lower()
+        if url in discovered:
+            score += 15
+        for category, missing in missing_categories.items():
+            if missing and category in path:
+                score += 25
+        return (-score, len(url), url)
+
+    return sorted(candidates, key=_score)[:limit]
 
 
 class DomainCrawler:
@@ -172,65 +203,199 @@ class DomainCrawler:
                 candidate_urls.append(canon)
 
             summary.discovered_urls = [root_url] + candidate_urls
+            queue: list[tuple[str, int, str]] = [
+                (url, 1, root_url) for url in candidate_urls
+            ]
+            collected_text_parts = [home_page.raw_html[:12000]]
 
-            # 3. Prioritize/select up to (max_pages_per_domain - 1) subpages
-            remaining_budget = max(0, self.settings.max_pages_per_domain - 1)
-            if remaining_budget == 0 or not candidate_urls:
-                summary.scraping_time_seconds = round(time.perf_counter() - start, 3)
-                return summary
-
-            if self.link_selector is not None:
-                try:
-                    selected_urls = await self.link_selector(domain, candidate_urls, remaining_budget)
-                except Exception as exc:
-                    logger.warning("[%s] Agentic link selector failed (%s), falling back to heuristic", domain, exc)
-                    selected_urls = heuristic_select_links(
-                        domain, candidate_urls, remaining_budget, discovered_on_home
-                    )
-            else:
-                selected_urls = heuristic_select_links(
-                    domain, candidate_urls, remaining_budget, discovered_on_home
-                )
-
-            # Ensure selected URLs are valid, deduped, and within budget
-            queue: list[str] = []
-            for url in selected_urls:
-                if url in candidate_urls and url not in visited_set and url not in queue:
-                    queue.append(url)
-                if len(queue) >= remaining_budget:
-                    break
-
-            # 4. Visit selected subpages with polite delay
-            for sub_url in queue:
-                if len(summary.visited_pages) >= self.settings.max_pages_per_domain:
-                    break
-                delay = self.settings.crawl_delay_seconds + random.uniform(0.1, 0.45)
-                await asyncio.sleep(delay)
-
-                logger.info("[%s] Visiting subpage: %s", domain, sub_url)
-                page_res, _ = await self.browser.fetch_page(
-                    context, sub_url, discovered_from=root_url, max_retries=1
-                )
-                visited_set.add(sub_url)
-                if page_res.final_url:
-                    canon_final = canonicalize_url(page_res.final_url)
-                    if canon_final and canon_final != sub_url and canon_final in visited_set:
-                        # Redirected to an already-visited page (e.g. /about -> /about-us)
-                        summary.skipped_urls[sub_url] = f"duplicate_redirect_to:{canon_final}"
-                        continue
-                    if canon_final:
-                        visited_set.add(canon_final)
-
-                summary.visited_pages.append(page_res)
-                if page_res.status_label != "ok":
-                    # 404 on speculative common paths is normal; still label cleanly
-                    if page_res.status_label != "404_not_found":
-                        summary.access_errors.append(
-                            f"could not access {sub_url}: {page_res.status_label} ({page_res.error_detail})"
+            # 3. Iteratively prioritize, visit, and discover additional relevant links.
+            while queue and len(summary.visited_pages) < self.settings.max_pages_per_domain:
+                elapsed = time.perf_counter() - start
+                if elapsed >= self.settings.max_crawl_time_seconds:
+                    for url, depth, parent in queue:
+                        summary.navigation_decisions.append(
+                            NavigationDecision(
+                                url=url,
+                                action="skipped_time",
+                                reason=f"crawl time limit reached ({self.settings.max_crawl_time_seconds}s)",
+                                depth=depth,
+                                discovered_from=parent,
+                            )
                         )
-                    if page_res.status_label == "bot_blocked":
-                        logger.warning("[%s] Bot protection hit at %s; stopping crawl for domain", domain, sub_url)
+                    break
+
+                available: list[tuple[str, int, str]] = []
+                for url, depth, parent in queue:
+                    if url in visited_set:
+                        summary.navigation_decisions.append(
+                            NavigationDecision(
+                                url=url,
+                                action="skipped_duplicate",
+                                reason="URL already visited",
+                                depth=depth,
+                                discovered_from=parent,
+                            )
+                        )
+                        continue
+                    if depth > self.settings.max_crawl_depth:
+                        summary.navigation_decisions.append(
+                            NavigationDecision(
+                                url=url,
+                                action="skipped_depth",
+                                reason=f"depth {depth} exceeds configured maximum",
+                                depth=depth,
+                                discovered_from=parent,
+                            )
+                        )
+                        continue
+                    if url_priority_score(url) < 20:
+                        summary.navigation_decisions.append(
+                            NavigationDecision(
+                                url=url,
+                                action="skipped_irrelevant",
+                                reason="URL has low relevance or a noisy path",
+                                depth=depth,
+                                priority_score=url_priority_score(url),
+                                discovered_from=parent,
+                            )
+                        )
+                        continue
+                    if not is_allowed_by_robots(robots_parser, url):
+                        summary.skipped_urls[url] = "robots_disallowed"
+                        summary.navigation_decisions.append(
+                            NavigationDecision(
+                                url=url,
+                                action="skipped_robots",
+                                reason="robots.txt disallows URL",
+                                depth=depth,
+                                discovered_from=parent,
+                            )
+                        )
+                        continue
+                    available.append((url, depth, parent))
+
+                queue = []
+                if not available:
+                    break
+
+                remaining_budget = self.settings.max_pages_per_domain - len(summary.visited_pages)
+                collected_text = "\n".join(collected_text_parts)[-12000:]
+                candidate_urls_for_selection = [u for u, _, _ in available]
+                if self.link_selector is not None:
+                    try:
+                        selected_urls = await self.link_selector(
+                            domain,
+                            candidate_urls_for_selection,
+                            remaining_budget,
+                            collected_text,
+                        )
+                    except Exception as exc:
+                        logger.warning(
+                            "[%s] Agentic link selector failed (%s), falling back to dynamic heuristic",
+                            domain,
+                            exc,
+                        )
+                        selected_urls = dynamic_select_links(
+                            domain,
+                            candidate_urls_for_selection,
+                            remaining_budget,
+                            collected_text,
+                            discovered_on_home,
+                        )
+                else:
+                    selected_urls = dynamic_select_links(
+                        domain,
+                        candidate_urls_for_selection,
+                        remaining_budget,
+                        collected_text,
+                        discovered_on_home,
+                    )
+
+                by_url = {u: (depth, parent) for u, depth, parent in available}
+                selected_set = set(selected_urls)
+                for url, depth, parent in available:
+                    if url not in selected_set:
+                        summary.navigation_decisions.append(
+                            NavigationDecision(
+                                url=url,
+                                action="skipped_irrelevant",
+                                reason="lower priority than selected navigation candidates",
+                                depth=depth,
+                                priority_score=url_priority_score(url),
+                                discovered_from=parent,
+                            )
+                        )
+
+                for sub_url in selected_urls:
+                    if len(summary.visited_pages) >= self.settings.max_pages_per_domain:
+                        summary.navigation_decisions.append(
+                            NavigationDecision(
+                                url=sub_url,
+                                action="skipped_page_limit",
+                                reason="configured page limit reached",
+                                depth=by_url[sub_url][0],
+                                priority_score=url_priority_score(sub_url),
+                                discovered_from=by_url[sub_url][1],
+                            )
+                        )
                         break
+                    depth, parent = by_url[sub_url]
+                    summary.navigation_decisions.append(
+                        NavigationDecision(
+                            url=sub_url,
+                            action="selected",
+                            reason="highest-value URL based on priority and collected content",
+                            depth=depth,
+                            priority_score=url_priority_score(sub_url),
+                            discovered_from=parent,
+                        )
+                    )
+                    delay = self.settings.crawl_delay_seconds + random.uniform(0.1, 0.45)
+                    await asyncio.sleep(delay)
+
+                    logger.info("[%s] Visiting subpage: %s", domain, sub_url)
+                    page_res, sub_links = await self.browser.fetch_page(
+                        context, sub_url, discovered_from=parent, max_retries=1
+                    )
+                    visited_set.add(sub_url)
+                    if page_res.final_url:
+                        canon_final = canonicalize_url(page_res.final_url)
+                        if canon_final and canon_final != sub_url and canon_final in visited_set:
+                            summary.skipped_urls[sub_url] = f"duplicate_redirect_to:{canon_final}"
+                            continue
+                        if canon_final:
+                            visited_set.add(canon_final)
+
+                    summary.visited_pages.append(page_res)
+                    if page_res.raw_html:
+                        collected_text_parts.append(page_res.raw_html[:12000])
+
+                    for link in sub_links:
+                        canon = canonicalize_url(link)
+                        if not canon or canon in visited_set:
+                            continue
+                        if not is_approved_domain_url(
+                            canon,
+                            root_domain=domain,
+                            approved_subdomain_prefixes=self.settings.approved_subdomain_prefixes,
+                        ):
+                            continue
+                        if canon not in summary.discovered_urls:
+                            summary.discovered_urls.append(canon)
+                        queue.append((canon, depth + 1, sub_url))
+
+                    if page_res.status_label != "ok":
+                        if page_res.status_label != "404_not_found":
+                            summary.access_errors.append(
+                                f"could not access {sub_url}: {page_res.status_label} ({page_res.error_detail})"
+                            )
+                        if page_res.status_label == "bot_blocked":
+                            logger.warning(
+                                "[%s] Bot protection hit at %s; stopping crawl for domain",
+                                domain,
+                                sub_url,
+                            )
+                            break
         finally:
             await context.close()
 

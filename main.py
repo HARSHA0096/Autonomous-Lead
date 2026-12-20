@@ -13,13 +13,14 @@ from app.browser import BrowserClient
 from app.confidence import compute_confidence_score
 from app.cost_tracker import RunCostSummary, calculate_domain_cost, summarize_run
 from app.crawler import DomainCrawler, heuristic_select_links
-from app.exporter import export_csv, export_json
+from app.evidence import build_external_evidence_records, validate_extracted_facts
+from app.exporter import export_csv, export_evidence_csv, export_json
 from app.llm_service import (
     BaseLLMProvider,
     LLMProviderError,
-    extract_lead_with_llm,
+    extract_lead_with_llm_detailed,
     get_llm_provider,
-    select_links_with_llm,
+    select_links_with_llm_detailed,
 )
 from app.preprocessor import (
     load_preprocessed_cache,
@@ -98,6 +99,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Custom output CSV path (defaults to data/output.csv when LLM runs)",
     )
     parser.add_argument(
+        "--output-evidence-csv",
+        type=Path,
+        default=None,
+        help="Custom evidence CSV path (defaults to data/evidence.csv when LLM runs)",
+    )
+    parser.add_argument(
         "--show-stage-details",
         action="store_true",
         help="Print Stage 1 (discovered/visited pages) and Stage 2 (tokens + regex candidates) details",
@@ -172,6 +179,9 @@ async def process_single_domain(
     nav_requests = 0
     nav_in_tokens = 0
     nav_out_tokens = 0
+    nav_retry_count = 0
+    nav_failed_requests = 0
+    nav_usage_missing = False
 
     try:
         preprocessed: PreprocessedDomainData | None = None
@@ -184,20 +194,37 @@ async def process_single_domain(
             if browser_client is None:
                 raise RuntimeError("BrowserClient is required when cache miss occurs")
 
-            async def _agentic_link_selector(dom: str, candidates: list[str], limit: int) -> list[str]:
+            async def _agentic_link_selector(
+                dom: str,
+                candidates: list[str],
+                limit: int,
+                collected_text: str,
+            ) -> list[str]:
                 nonlocal nav_requests, nav_in_tokens, nav_out_tokens
+                nonlocal nav_retry_count, nav_failed_requests, nav_usage_missing
                 if not agentic_nav or no_llm or provider is None:
                     return heuristic_select_links(dom, candidates, limit)
-                chosen, reqs, in_t, out_t = await select_links_with_llm(
-                    provider=provider,
-                    model=settings.groq_debug_model,
-                    domain=dom,
-                    candidate_urls=candidates,
-                    limit=limit,
-                )
-                nav_requests += reqs
-                nav_in_tokens += in_t
-                nav_out_tokens += out_t
+                try:
+                    chosen, nav_metrics = await select_links_with_llm_detailed(
+                        provider=provider,
+                        model=settings.groq_debug_model,
+                        domain=dom,
+                        candidate_urls=candidates,
+                        limit=limit,
+                        collected_text=collected_text,
+                    )
+                except LLMProviderError as exc:
+                    nav_requests += exc.requests_made
+                    nav_failed_requests += exc.failed_requests
+                    nav_retry_count += exc.retry_count
+                    nav_usage_missing = True
+                    raise
+                nav_requests += nav_metrics.requests_made
+                nav_in_tokens += nav_metrics.input_tokens
+                nav_out_tokens += nav_metrics.output_tokens
+                nav_retry_count += nav_metrics.retry_count
+                nav_failed_requests += nav_metrics.failed_requests
+                nav_usage_missing = nav_usage_missing or nav_metrics.usage_missing
                 return chosen
 
             crawler = DomainCrawler(
@@ -327,18 +354,46 @@ async def process_single_domain(
         ext_reqs = 0
         ext_in = 0
         ext_out = 0
+        ext_retry_count = 0
+        ext_failed_requests = 0
+        ext_usage_missing = False
+        ext_request_before = 0
+        ext_request_after = 0
+        ext_reduction_count = 0
+        ext_reduction_reason = None
+        ext_token_limit_retries = 0
         extra_linkedin_urls: list[str] = []
+        external_leadership = []
+        external_evidence_records = []
+        search_api_requests = 0
+        search_api_failures = 0
 
         try:
-            raw_payload, ext_reqs, ext_in, ext_out = await extract_lead_with_llm(
+            raw_payload, ext_metrics = await extract_lead_with_llm_detailed(
                 provider=provider,
                 model=model_name,
                 data=preprocessed,
+                safe_request_tokens=settings.safe_llm_request_tokens,
             )
+            ext_reqs = ext_metrics.requests_made
+            ext_in = ext_metrics.input_tokens
+            ext_out = ext_metrics.output_tokens
+            ext_retry_count = ext_metrics.retry_count
+            ext_failed_requests = ext_metrics.failed_requests
+            ext_usage_missing = ext_metrics.usage_missing
+            ext_request_before = ext_metrics.request_tokens_before_reduction
+            ext_request_after = ext_metrics.request_tokens_after_reduction
+            ext_reduction_count = ext_metrics.content_reduction_count
+            ext_reduction_reason = ext_metrics.reduction_reason
+            ext_token_limit_retries = ext_metrics.token_limit_retries
         except LLMProviderError as exc:
             llm_failed = True
             logger.error("[%s] LLM extraction failed: %s", domain, exc)
             errors.append(f"llm_error: {exc}")
+            ext_reqs = exc.requests_made
+            ext_retry_count = exc.retry_count
+            ext_failed_requests = exc.failed_requests
+            ext_usage_missing = True
             raw_payload = LLMExtractionPayload(
                 domain=domain,
                 contact_points=ContactPoints(emails=preprocessed.candidates.emails),
@@ -353,40 +408,21 @@ async def process_single_domain(
             preprocessed=preprocessed,
         )
 
-        # Stage 5 Bonus: Optional Tavily search if verified leadership or LinkedIn URLs are missing
-        if not llm_failed and search_service.enabled:
-            missing_leadership = len(sanitized.leadership) == 0
-            missing_linkedin = all(m.linkedin_url is None for m in sanitized.leadership)
-            if missing_leadership or missing_linkedin:
-                logger.info("[%s] Triggering optional Tavily search for missing leadership/LinkedIn", domain)
-                tavily_leaders = await search_service.find_leadership_linkedin(
-                    company_name=sanitized.company_name,
-                    domain=domain,
-                )
-                if tavily_leaders:
-                    for tl in tavily_leaders:
-                        if tl.linkedin_url:
-                            extra_linkedin_urls.append(tl.linkedin_url)
-                        matched = False
-                        for existing in sanitized.leadership:
-                            if existing.name.strip().lower() == tl.name.strip().lower():
-                                if not existing.linkedin_url and tl.linkedin_url:
-                                    existing.linkedin_url = tl.linkedin_url
-                                    existing.source_url = existing.source_url or tl.source_url
-                                    existing.evidence = existing.evidence or tl.evidence
-                                matched = True
-                                break
-                        if not matched:
-                            sanitized.leadership.append(tl)
-
-                    sanitized, tavily_warnings = validate_and_sanitize_extraction(
-                        payload=sanitized,
-                        candidates=preprocessed.candidates,
-                        extra_verified_linkedin_urls=extra_linkedin_urls,
-                        valid_source_urls=preprocessed.sources,
-                        preprocessed=preprocessed,
-                    )
-                    val_warnings.extend(tavily_warnings)
+        # Stage 5: External leadership discovery via Tavily.
+        missing_leadership = len(sanitized.leadership) == 0
+        missing_linkedin = all(m.linkedin_url is None for m in sanitized.leadership)
+        if missing_leadership or missing_linkedin:
+            logger.info("[%s] Triggering optional Tavily search for missing leadership/LinkedIn", domain)
+            tavily_outcome = await search_service.find_leadership(
+                company_name=sanitized.company_name,
+                domain=domain,
+            )
+            search_api_requests = tavily_outcome.api_requests
+            search_api_failures = tavily_outcome.failures
+            if tavily_outcome.error:
+                errors.append(f"tavily_search_error: {tavily_outcome.error}")
+            external_leadership = tavily_outcome.members
+            external_evidence_records = build_external_evidence_records(external_leadership)
 
         errors.extend(val_warnings)
         rejected_leadership_count = sum(
@@ -396,6 +432,12 @@ async def process_single_domain(
         scraping_status = _determine_scraping_status(preprocessed, llm_failed=llm_failed)
         if not llm_failed:
             errors.extend(_collect_missing_field_notes(sanitized, has_usable_pages=True))
+
+        sanitized, evidence_records, evidence_warnings = validate_extracted_facts(
+            sanitized, preprocessed
+        )
+        errors.extend(evidence_warnings)
+        evidence_records.extend(external_evidence_records)
 
         conf = compute_confidence_score(
             company_overview=sanitized.company_overview,
@@ -407,6 +449,7 @@ async def process_single_domain(
             scraping_status=scraping_status,
             page_statuses=preprocessed.page_statuses,
             rejected_leadership_count=rejected_leadership_count,
+            evidence_records=evidence_records,
         )
 
         total_time = time.perf_counter() - domain_start
@@ -418,6 +461,16 @@ async def process_single_domain(
             output_tokens=nav_out_tokens + ext_out,
             scraping_time_seconds=preprocessed.scraping_time_seconds,
             total_time_seconds=total_time,
+            search_api_requests=search_api_requests,
+            search_api_failures=search_api_failures,
+            retry_count=nav_retry_count + ext_retry_count,
+            failed_requests=nav_failed_requests + ext_failed_requests,
+            usage_missing=nav_usage_missing or ext_usage_missing,
+            request_tokens_before_reduction=ext_request_before,
+            request_tokens_after_reduction=ext_request_after,
+            content_reduction_count=ext_reduction_count,
+            reduction_reason=ext_reduction_reason,
+            token_limit_retries=ext_token_limit_retries,
         )
 
         return LeadEnrichmentResult(
@@ -428,6 +481,7 @@ async def process_single_domain(
             target_audience=sanitized.target_audience,
             contact_points=sanitized.contact_points,
             leadership=sanitized.leadership,
+            external_leadership=external_leadership,
             confidence_score=conf.total_score,
             sources=preprocessed.sources,
             scraping_status=scraping_status,
@@ -436,6 +490,7 @@ async def process_single_domain(
             truncation=preprocessed.truncation,
             regex_candidates=preprocessed.candidates,
             metrics=metrics,
+            evidence_records=evidence_records,
         )
 
     except Exception as exc:
@@ -599,6 +654,9 @@ async def run_pipeline(args: argparse.Namespace) -> int:
     # so debug runs never overwrite production data/output.json and data/output.csv.
     json_path = args.output_json or (None if args.no_llm else settings.default_output_json)
     csv_path = args.output_csv or (None if args.no_llm else settings.default_output_csv)
+    evidence_csv_path = getattr(args, "output_evidence_csv", None) or (
+        None if args.no_llm else settings.default_output_evidence_csv
+    )
 
     if json_path is not None:
         export_json(results, summary, json_path)
@@ -606,6 +664,9 @@ async def run_pipeline(args: argparse.Namespace) -> int:
     if csv_path is not None:
         export_csv(results, csv_path)
         logger.info("Exported CSV output to %s", csv_path)
+    if evidence_csv_path is not None:
+        export_evidence_csv(results, evidence_csv_path)
+        logger.info("Exported evidence CSV output to %s", evidence_csv_path)
 
     print_terminal_summary(results, summary)
     return 0

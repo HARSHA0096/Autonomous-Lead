@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from typing import Any
 
 import httpx
@@ -18,6 +19,24 @@ _LINKEDIN_IN_RE = re.compile(r"https?://(?:[a-z0-9-]+\.)?linkedin\.com/in/([A-Za
 _NAME_TITLE_RE = re.compile(
     r"^([A-Z][a-zA-Z'\-]+(?:\s+[A-Z][a-zA-Z'\-]+){1,3})\s*[-–|,:]\s*(.+?)(?:\s*[-–|]\s*LinkedIn.*)?$"
 )
+_ROLE_RE = re.compile(
+    r"\b(founder|co-founder|cofounder|ceo|cto|cfo|coo|cmo|president|vp|vice president|"
+    r"head|director|executive|officer|general counsel)\b",
+    re.IGNORECASE,
+)
+_TESTIMONIAL_RE = re.compile(
+    r"\b(customer|testimonial|case study|customer story|quoted|says)\b",
+    re.IGNORECASE,
+)
+
+
+@dataclass
+class TavilySearchOutcome:
+    members: list[LeadershipMember]
+    api_requests: int = 0
+    failures: int = 0
+    results_found: int = 0
+    error: str | None = None
 
 
 def _company_matches_result(company_name: str, domain: str, title: str, content: str, url: str) -> bool:
@@ -47,13 +66,13 @@ def _parse_leader_from_result(
     if not _company_matches_result(company_name, domain, title, content, url):
         return None
 
-    match = _LINKEDIN_IN_RE.search(f"{url}\n{content}")
-    if not match:
+    if _TESTIMONIAL_RE.search(f"{title}\n{content}") and "customer" in content.lower():
+        return None
+    if not _ROLE_RE.search(f"{title}\n{content}"):
         return None
 
-    norm_li = normalize_linkedin_url("in", match.group(1))
-    if not norm_li:
-        return None
+    match = _LINKEDIN_IN_RE.search(f"{url}\n{content}")
+    norm_li = normalize_linkedin_url("in", match.group(1)) if match else None
 
     name = None
     role_title = None
@@ -64,8 +83,7 @@ def _parse_leader_from_result(
         # Trim trailing company suffix if present
         role_title = re.sub(r"\s*\|\s*LinkedIn.*$", "", raw_role, flags=re.IGNORECASE).strip() or None
 
-    if not name:
-        # Derive clean name from slug only if title didn't yield one cleanly
+    if not name and match:
         slug_parts = [p for p in match.group(1).split("-") if p and not p.isdigit()]
         if len(slug_parts) >= 2:
             name = " ".join(part.capitalize() for part in slug_parts[:3])
@@ -78,7 +96,11 @@ def _parse_leader_from_result(
         title=role_title,
         linkedin_url=norm_li,
         source_url=url or norm_li,
-        evidence=f"Tavily verified result: {title} — {content[:160]}".strip(),
+        evidence=(content[:280] or title).strip(),
+        evidence_type="external_search",
+        verification_status="verified",
+        discovery_method="tavily_external_search",
+        identity_verified=True,
     )
 
 
@@ -99,12 +121,21 @@ class TavilySearchService:
         domain: str,
         max_results: int = 5,
     ) -> list[LeadershipMember]:
-        """Search Tavily for founder/CEO LinkedIn profiles verified against target company."""
+        """Compatibility wrapper returning only discovered members."""
+        return (await self.find_leadership(company_name, domain, max_results)).members
+
+    async def find_leadership(
+        self,
+        company_name: str | None,
+        domain: str,
+        max_results: int = 5,
+    ) -> TavilySearchOutcome:
+        """Search Tavily for leadership profiles with per-call usage details."""
         if not self.enabled:
-            return []
+            return TavilySearchOutcome(members=[], error="TAVILY_API_KEY is not configured")
 
         label = company_name or domain.split(".")[0]
-        query = f'"{label}" founder OR CEO LinkedIn'
+        query = f'"{label}" founder OR CEO OR CTO OR executive LinkedIn'
         payload = {
             "api_key": self.api_key,
             "query": query,
@@ -118,20 +149,35 @@ class TavilySearchService:
                 resp = await client.post(_TAVILY_ENDPOINT, json=payload)
             if resp.status_code != 200:
                 logger.warning("[%s] Tavily search returned HTTP %s", domain, resp.status_code)
-                return []
+                return TavilySearchOutcome(
+                    members=[],
+                    api_requests=1,
+                    failures=1,
+                    error=f"Tavily HTTP {resp.status_code}",
+                )
             data = resp.json()
         except Exception as exc:
             logger.warning("[%s] Tavily search failed cleanly: %s", domain, exc)
-            return []
+            return TavilySearchOutcome(
+                members=[],
+                api_requests=1,
+                failures=1,
+                error=f"Tavily failure: {type(exc).__name__}",
+            )
 
         members: list[LeadershipMember] = []
-        seen_urls: set[str] = set()
+        seen_keys: set[str] = set()
         for item in data.get("results", []):
             if not isinstance(item, dict):
                 continue
             member = _parse_leader_from_result(item, company_name or label, domain)
-            if member and member.linkedin_url and member.linkedin_url not in seen_urls:
-                seen_urls.add(member.linkedin_url)
+            key = (member.linkedin_url or member.source_url or member.name).lower()
+            if member and key not in seen_keys:
+                seen_keys.add(key)
                 members.append(member)
 
-        return members
+        return TavilySearchOutcome(
+            members=members,
+            api_requests=1,
+            results_found=len(data.get("results", [])),
+        )

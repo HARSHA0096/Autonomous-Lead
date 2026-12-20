@@ -125,6 +125,7 @@ async def test_multi_domain_run_with_one_failure_and_one_invalid(tmp_path: Path,
 
     out_json = tmp_path / "output.json"
     out_csv = tmp_path / "output.csv"
+    out_evidence_csv = tmp_path / "evidence.csv"
 
     args = SimpleNamespace(
         domains=["acmecloud.io", "thisdoesnotexist-xyz123.com", "invalid_domain"],
@@ -137,6 +138,7 @@ async def test_multi_domain_run_with_one_failure_and_one_invalid(tmp_path: Path,
         debug_model=False,
         output_json=out_json,
         output_csv=out_csv,
+        output_evidence_csv=out_evidence_csv,
         show_stage_details=False,
     )
 
@@ -162,6 +164,7 @@ async def test_multi_domain_run_with_one_failure_and_one_invalid(tmp_path: Path,
     assert exit_code == 0
     assert out_json.exists()
     assert out_csv.exists()
+    assert out_evidence_csv.exists()
 
     exported = json.loads(out_json.read_text(encoding="utf-8"))
     assert exported["run_summary"]["total_domains"] == 3

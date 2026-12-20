@@ -10,8 +10,9 @@ import tiktoken
 import trafilatura
 from bs4 import BeautifulSoup
 
-from app.extractor import extract_candidates_from_pages
+from app.extractor import extract_candidates_from_html, extract_candidates_from_pages
 from models.schemas import (
+    CandidateEvidence,
     CleanedPage,
     CrawlSummary,
     PreprocessedDomainData,
@@ -121,6 +122,41 @@ def normalize_whitespace(text: str) -> str:
     return "\n".join(normalized_lines).strip()
 
 
+def _candidate_snippet(raw_html: str, candidate: str) -> str | None:
+    """Return an exact source snippet containing a normalized candidate."""
+    if not raw_html or not candidate:
+        return None
+    haystack = raw_html.replace("\\u003c", "<").replace("\\u003e", ">").replace("\\u002f", "/")
+    index = haystack.lower().find(candidate.lower())
+    if index < 0:
+        return None
+    start = max(0, index - 100)
+    end = min(len(haystack), index + len(candidate) + 100)
+    snippet = " ".join(haystack[start:end].split())
+    return snippet or None
+
+
+def extract_candidate_evidence(
+    pages: list,
+) -> dict[str, CandidateEvidence]:
+    """Map regex candidates to exact snippets in collected raw HTML."""
+    evidence: dict[str, CandidateEvidence] = {}
+    for page in pages:
+        if page.status_label != "ok" or not page.raw_html:
+            continue
+        candidates = extract_candidates_from_html(page.raw_html)
+        for candidate in candidates.emails + candidates.all_linkedin_urls:
+            if candidate.lower() in evidence:
+                continue
+            snippet = _candidate_snippet(page.raw_html, candidate)
+            if snippet:
+                evidence[candidate.lower()] = CandidateEvidence(
+                    source_url=page.final_url or page.url,
+                    evidence_snippet=snippet,
+                )
+    return evidence
+
+
 def deduplicate_paragraphs(pages: list[CleanedPage]) -> list[CleanedPage]:
     """Remove duplicate paragraphs across prioritized pages while preserving headings."""
     seen_paragraphs: set[str] = set()
@@ -165,6 +201,7 @@ def preprocess_crawl_summary(
 ) -> PreprocessedDomainData:
     """Clean, extract candidates, deduplicate, prioritize, and enforce token budget."""
     candidates = extract_candidates_from_pages(summary.visited_pages)
+    candidate_evidence = extract_candidate_evidence(summary.visited_pages)
 
     raw_cleaned: list[CleanedPage] = []
     sources: list[str] = []
@@ -280,6 +317,7 @@ def preprocess_crawl_summary(
         combined_text=combined_text,
         total_tokens=final_tokens,
         candidates=candidates,
+        candidate_evidence=candidate_evidence,
         truncation=truncation,
         sources=sources,
         page_statuses=page_statuses,

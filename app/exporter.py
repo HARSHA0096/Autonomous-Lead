@@ -34,6 +34,20 @@ def export_json(
             "estimated_cost_usd": summary.estimated_cost_usd,
             "would_be_cost_usd": summary.would_be_cost_usd,
             "free_tier": summary.free_tier,
+            "total_estimated_input_cost_usd": summary.total_estimated_input_cost_usd,
+            "total_estimated_output_cost_usd": summary.total_estimated_output_cost_usd,
+            "total_estimated_paid_cost_usd": summary.total_estimated_paid_cost_usd,
+            "total_actual_billed_cost_usd": summary.total_actual_billed_cost_usd,
+            "actual_billed_cost_known": summary.actual_billed_cost_known,
+            "total_retry_count": summary.total_retry_count,
+            "total_failed_requests": summary.total_failed_requests,
+            "total_search_api_requests": summary.total_search_api_requests,
+            "total_search_api_failures": summary.total_search_api_failures,
+            "total_processing_time_seconds": summary.total_processing_time_seconds,
+            "total_request_tokens_before_reduction": summary.total_request_tokens_before_reduction,
+            "total_request_tokens_after_reduction": summary.total_request_tokens_after_reduction,
+            "total_content_reduction_count": summary.total_content_reduction_count,
+            "total_token_limit_retries": summary.total_token_limit_retries,
         },
         "results": [r.model_dump(mode="json") for r in results],
     }
@@ -67,6 +81,18 @@ def export_csv(results: list[LeadEnrichmentResult], output_path: Path) -> Path:
         "total_tokens",
         "estimated_cost_usd",
         "would_be_cost_usd",
+        "estimated_input_cost_usd",
+        "estimated_output_cost_usd",
+        "estimated_paid_cost_usd",
+        "actual_billed_cost_usd",
+        "retry_count",
+        "failed_requests",
+        "usage_missing",
+        "search_api_requests",
+        "search_api_failures",
+        "processing_time_seconds",
+        "evidence_records",
+        "external_leadership",
         "errors",
     ]
 
@@ -105,7 +131,65 @@ def export_csv(results: list[LeadEnrichmentResult], output_path: Path) -> Path:
                     "total_tokens": r.metrics.total_tokens,
                     "estimated_cost_usd": r.metrics.estimated_cost_usd,
                     "would_be_cost_usd": r.metrics.would_be_cost_usd,
+                    "estimated_input_cost_usd": r.metrics.estimated_input_cost_usd,
+                    "estimated_output_cost_usd": r.metrics.estimated_output_cost_usd,
+                    "estimated_paid_cost_usd": r.metrics.estimated_paid_cost_usd,
+                    "actual_billed_cost_usd": r.metrics.actual_billed_cost_usd,
+                    "retry_count": r.metrics.retry_count,
+                    "failed_requests": r.metrics.failed_requests,
+                    "usage_missing": r.metrics.usage_missing,
+                    "search_api_requests": r.metrics.search_api_requests,
+                    "search_api_failures": r.metrics.search_api_failures,
+                    "processing_time_seconds": r.metrics.processing_time_seconds,
+                    "evidence_records": len(r.evidence_records),
+                    "external_leadership": " | ".join(
+                        f"{m.name} ({m.title or 'N/A'}) [{m.linkedin_url or 'no-linkedin'}]"
+                        for m in r.external_leadership
+                    ),
                     "errors": " | ".join(r.errors),
                 }
             )
+    return output_path
+
+
+def export_evidence_csv(
+    results: list[LeadEnrichmentResult],
+    output_path: Path,
+) -> Path:
+    """Write one row per evidence-backed fact for auditability."""
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    fieldnames = [
+        "domain",
+        "fact_type",
+        "value",
+        "source_url",
+        "evidence_snippet",
+        "evidence_type",
+        "verification_status",
+        "confidence_score",
+        "discovery_method",
+        "confidence_breakdown",
+    ]
+    with output_path.open("w", newline="", encoding="utf-8") as fh:
+        writer = csv.DictWriter(fh, fieldnames=fieldnames)
+        writer.writeheader()
+        for result in results:
+            for record in result.evidence_records:
+                writer.writerow(
+                    {
+                        "domain": result.domain,
+                        "fact_type": record.fact_type,
+                        "value": record.value,
+                        "source_url": record.source_url,
+                        "evidence_snippet": record.evidence_snippet,
+                        "evidence_type": record.evidence_type,
+                        "verification_status": record.verification_status,
+                        "confidence_score": record.confidence_score,
+                        "discovery_method": record.discovery_method,
+                        "confidence_breakdown": json.dumps(
+                            record.confidence_breakdown.model_dump(mode="json"),
+                            ensure_ascii=False,
+                        ),
+                    }
+                )
     return output_path

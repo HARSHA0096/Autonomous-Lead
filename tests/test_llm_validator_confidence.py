@@ -297,6 +297,48 @@ async def test_groq_429_retry_after_and_schema_fallback():
     assert res.requests_made == 3
 
 
+@pytest.mark.asyncio
+async def test_groq_json_schema_validation_error_falls_back_to_json_object():
+    responses = [
+        httpx.Response(
+            400,
+            json={
+                "error": {
+                    "message": "Failed to validate JSON. Please adjust your prompt.",
+                    "type": "invalid_request_error",
+                    "code": "json_validate_failed",
+                    "failed_generation": "",
+                }
+            },
+        ),
+        httpx.Response(
+            200,
+            json={
+                "model": "test-model",
+                "choices": [{"message": {"content": '{"ok": true}'}}],
+                "usage": {"prompt_tokens": 100, "completion_tokens": 20, "total_tokens": 120},
+            },
+        ),
+    ]
+    request_formats = []
+
+    async def mock_post(self, url, headers=None, json=None):
+        request_formats.append(json["response_format"]["type"])
+        return responses.pop(0)
+
+    groq = GroqProvider(api_key="test-key", max_retries=3)
+    with patch.object(httpx.AsyncClient, "post", new=mock_post):
+        res = await groq.complete_json(
+            messages=[{"role": "user", "content": "hi"}],
+            model="test-model",
+            json_schema={"type": "object"},
+        )
+
+    assert res.content == '{"ok": true}'
+    assert res.requests_made == 2
+    assert request_formats == ["json_schema", "json_object"]
+
+
 def test_confidence_scoring_rubric():
     full = compute_confidence_score(
         company_overview="AcmeCloud automates cloud orchestration for DevOps and SRE teams.",

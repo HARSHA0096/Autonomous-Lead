@@ -10,6 +10,7 @@ from models.schemas import (
     ContactPoints,
     LeadershipMember,
     TargetAudience,
+    EvidenceRecord,
 )
 
 _HIGH_RELEVANCE_COMPANY_TOKENS = ("about", "company", "team", "leadership", "founders", "press", "media")
@@ -28,6 +29,7 @@ def compute_confidence_score(
     scraping_status: str,
     page_statuses: dict[str, str] | None = None,
     rejected_leadership_count: int = 0,
+    evidence_records: list[EvidenceRecord] | None = None,
 ) -> ConfidenceBreakdown:
     """Compute a 0.0-0.95 confidence score using evidence quality, relevance, and attribution.
 
@@ -154,7 +156,7 @@ def compute_confidence_score(
     )
     total = round(max(0.0, min(_MAX_AUTOMATED_CONFIDENCE, raw_total)), 4)
 
-    return ConfidenceBreakdown(
+    breakdown = ConfidenceBreakdown(
         overview_score=overview_score,
         products_score=products_score,
         icp_score=icp_score,
@@ -165,3 +167,71 @@ def compute_confidence_score(
         attribution_penalty=attribution_penalty,
         total_score=total,
     )
+
+    if evidence_records:
+        quality = sum(r.confidence_breakdown.evidence_quality for r in evidence_records) / len(evidence_records)
+        reliability = sum(r.confidence_breakdown.source_reliability for r in evidence_records) / len(evidence_records)
+        verification = sum(r.confidence_breakdown.verification for r in evidence_records) / len(evidence_records)
+        completeness = sum(r.confidence_breakdown.completeness for r in evidence_records) / len(evidence_records)
+        agreement = sum(r.confidence_breakdown.cross_source_agreement for r in evidence_records) / len(evidence_records)
+        identity = sum(r.confidence_breakdown.identity_verification for r in evidence_records) / len(evidence_records)
+        evidence_type = sum(r.confidence_breakdown.evidence_type for r in evidence_records) / len(evidence_records)
+        ambiguity = sum(r.confidence_breakdown.ambiguity_penalty for r in evidence_records) / len(evidence_records)
+        fact_types = {record.fact_type for record in evidence_records}
+        required_fact_types = {
+            "company_overview",
+            "product_or_service",
+            "primary_icp",
+            "email",
+            "leadership",
+        }
+        completeness_factor = len(fact_types & required_fact_types) / len(required_fact_types)
+        evidence_factor = (
+            quality * 0.28
+            + reliability * 0.18
+            + verification * 0.22
+            + completeness * 0.10
+            + agreement * 0.08
+            + identity * 0.08
+            + evidence_type * 0.06
+            - ambiguity
+        )
+        evidence_factor = max(
+            0.0,
+            min(1.0, evidence_factor * 0.65 + completeness_factor * 0.35),
+        )
+        total = round(max(0.0, min(_MAX_AUTOMATED_CONFIDENCE, total * 0.45 + evidence_factor * 0.55)), 4)
+        breakdown.evidence_quality_score = round(quality, 4)
+        breakdown.source_reliability_score = round(reliability, 4)
+        breakdown.verification_score = round(verification, 4)
+        breakdown.completeness_score = round(completeness, 4)
+        breakdown.completeness_score = round(
+            (completeness + completeness_factor) / 2.0,
+            4,
+        )
+        breakdown.cross_source_agreement_score = round(agreement, 4)
+        breakdown.leadership_identity_score = round(identity, 4)
+        breakdown.evidence_type_score = round(evidence_type, 4)
+        breakdown.ambiguity_penalty = round(ambiguity, 4)
+        breakdown.total_score = total
+        breakdown.calculation_explanation = [
+            f"Evidence quality average={quality:.2f}.",
+            f"Source reliability average={reliability:.2f}.",
+            f"Verification average={verification:.2f}.",
+            f"Completeness average={completeness:.2f}.",
+            f"Cross-source agreement average={agreement:.2f}.",
+            f"Leadership identity average={identity:.2f}.",
+            f"Evidence type average={evidence_type:.2f}.",
+            f"Required fact coverage={completeness_factor:.2f} "
+            f"({len(fact_types & required_fact_types)} of {len(required_fact_types)} required types).",
+            f"Legacy completeness score={raw_total:.4f}; evidence factor={evidence_factor:.4f}; "
+            f"blended total={total:.4f}.",
+        ]
+        if not target_audience.primary_icp and total > 0.75:
+            total = 0.75
+            breakdown.total_score = total
+            breakdown.calculation_explanation.append(
+                "Capped total at 0.75 because primary_icp is missing."
+            )
+
+    return breakdown

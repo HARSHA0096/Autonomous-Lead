@@ -42,6 +42,7 @@ class Settings:
     default_input_path: Path = BASE_DIR / "data" / "input.json"
     default_output_json: Path = BASE_DIR / "data" / "output.json"
     default_output_csv: Path = BASE_DIR / "data" / "output.csv"
+    default_output_evidence_csv: Path = BASE_DIR / "data" / "evidence.csv"
 
     # LLM
     llm_provider: str = field(default_factory=lambda: os.getenv("LLM_PROVIDER", "groq").strip().lower())
@@ -52,9 +53,19 @@ class Settings:
 
     # Optional Tavily Search
     tavily_api_key: str = field(default_factory=lambda: os.getenv("TAVILY_API_KEY", "").strip())
+    tavily_cost_per_request: float = field(
+        default_factory=lambda: _parse_float(os.getenv("TAVILY_COST_PER_REQUEST"), 0.0)
+    )
+    tavily_cost_known: bool = field(
+        default_factory=lambda: _parse_bool(os.getenv("TAVILY_COST_KNOWN"), False)
+    )
 
     # Crawling / Browser
     max_pages_per_domain: int = field(default_factory=lambda: _parse_int(os.getenv("MAX_PAGES_PER_DOMAIN"), 10))
+    max_crawl_depth: int = field(default_factory=lambda: _parse_int(os.getenv("MAX_CRAWL_DEPTH"), 2))
+    max_crawl_time_seconds: float = field(
+        default_factory=lambda: _parse_float(os.getenv("MAX_CRAWL_TIME_SECONDS"), 180.0)
+    )
     browser_timeout_ms: int = field(default_factory=lambda: _parse_int(os.getenv("BROWSER_TIMEOUT"), 30000))
     max_concurrent_domains: int = field(default_factory=lambda: _parse_int(os.getenv("MAX_CONCURRENT_DOMAINS"), 2))
     crawl_delay_seconds: float = field(default_factory=lambda: _parse_float(os.getenv("CRAWL_DELAY_SECONDS"), 0.75))
@@ -94,6 +105,9 @@ class Settings:
 
     # Preprocessing & Token Budget
     max_content_tokens: int = field(default_factory=lambda: _parse_int(os.getenv("MAX_CONTENT_TOKENS"), 12000))
+    safe_llm_request_tokens: int = field(
+        default_factory=lambda: _parse_int(os.getenv("SAFE_LLM_REQUEST_TOKENS"), 6500)
+    )
 
     # Cost Estimation (USD per 1M tokens)
     groq_input_cost_per_1m: float = field(default_factory=lambda: _parse_float(os.getenv("GROQ_INPUT_COST_PER_1M"), 0.33))

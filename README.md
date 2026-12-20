@@ -127,6 +127,7 @@ cp .env.example .env
 | `CRAWL_DELAY_SECONDS` | `0.75` | Polite delay between subpage requests |
 | `RESPECT_ROBOTS_TXT` | `true` | Honor `robots.txt` directives |
 | `MAX_CONTENT_TOKENS` | `12000` | Max cleaned tokens sent to the LLM per domain |
+| `SAFE_LLM_REQUEST_TOKENS` | `6500` | Safe complete serialized request budget, including system instructions and JSON schema |
 | `GROQ_INPUT_COST_PER_1M` | `0.33` | Configurable input price ($/1M tokens) for cost estimation |
 | `GROQ_OUTPUT_COST_PER_1M` | `0.71` | Configurable output price ($/1M tokens) for cost estimation |
 | `GROQ_FREE_TIER` | `true` | Reports `$0.00` billed while noting estimated would-be cost |
@@ -235,6 +236,42 @@ Confidence is computed deterministically in code (`0.0` to `0.95`)—the LLM nev
 
 ## Cost Tracking
 `app/cost_tracker.py` uses provider-reported `prompt_tokens` and `completion_tokens` to record per-domain and run-total usage. On Groq free tier (`GROQ_FREE_TIER=true`), `estimated_cost_usd` is `$0.00` and `would_be_cost_usd` shows the equivalent paid cost using configurable `GROQ_INPUT_COST_PER_1M` and `GROQ_OUTPUT_COST_PER_1M`.
+
+## Advanced Evidence, Navigation, and Cost Features
+
+- **Evidence-backed facts:** `evidence_records` contains a traceable record for overview, products/services, ICP, segments, personas, emails, leadership, and LinkedIn profiles. Each record has the exact source URL, supporting snippet, evidence type, verification status, confidence score, and confidence breakdown. Unsupported facts are removed.
+- **Complete request budgeting:** Before every extraction call, the agent counts the complete serialized messages plus JSON schema. It dynamically drops lower-priority pages and truncates retained evidence to stay under `SAFE_LLM_REQUEST_TOKENS`, then records before/after token counts and reduction reasons. HTTP 413 token-limit responses trigger one smaller-content retry.
+- **First-party versus third-party email separation:** `contact_points.emails` and `classified_emails` contain only target-domain emails. Third-party addresses discovered on company pages remain in `contact_points.third_party_emails` with their source URL and evidence, and are never selected as company sales/support contacts.
+- **Exact verification:** Evidence snippets are checked against collected page text or raw HTML. A fact is rejected if the source URL is unknown, the snippet is absent, or the snippet does not support the fact.
+- **External leadership:** Tavily discoveries are stored in `external_leadership`, separate from website `leadership`. External records use `evidence_type=external_search`, `discovery_method=tavily_external_search`, and identity verification. Missing keys and search failures produce explicit graceful outcomes.
+- **Dynamic navigation:** The crawler iteratively discovers links from fetched pages, prioritizes missing information categories using previously collected content, logs every navigation decision with a reason, and enforces page, depth, and time limits. Duplicate, irrelevant, robots-disallowed, and redirected URLs are avoided.
+- **Detailed usage:** Per-domain metrics include LLM request count, input/output/total tokens, request retries, failed requests, missing usage metadata, search API requests/failures, estimated input/output/paid costs, actual billed cost (when known), and processing time. Run summaries consolidate these fields.
+- **Explainable confidence:** Main confidence includes evidence quality, source reliability, verification, completeness, cross-source agreement, leadership identity, evidence type, and ambiguity penalties. The calculation explanation is exported with the result.
+- **Practical exports:** JSON contains complete nested evidence and metrics. Main CSV contains flattened summary fields. `evidence.csv` contains one row per evidence record for auditing.
+
+### New Environment Variables
+
+| Variable | Default | Description |
+|---|---|---|
+| `MAX_CRAWL_DEPTH` | `2` | Maximum link depth from the homepage |
+| `MAX_CRAWL_TIME_SECONDS` | `180` | Maximum crawl time per domain |
+| `TAVILY_COST_PER_REQUEST` | `0.0` | Configured Tavily request price |
+| `TAVILY_COST_KNOWN` | `false` | Set `true` only when the configured Tavily price is reliable |
+
+### Evidence and Verification Methodology
+
+1. Extract a candidate fact from the LLM or deterministic candidate pool.
+2. Find a source URL in collected website pages or the exact Tavily result.
+3. Check that the supporting snippet exists verbatim in collected content.
+4. Require strong exact or token-overlap support for the fact.
+5. Reject unsupported facts, fabricated evidence, and leadership candidates from testimonials or unrelated organizations.
+6. Score evidence deterministically and export the component breakdown.
+
+### Output Files
+
+- `data/output.json`: complete results and run summary.
+- `data/output.csv`: flattened domain summary.
+- `data/evidence.csv`: evidence fact rows with source URL, snippet, verification, and confidence breakdown.
 
 ---
 

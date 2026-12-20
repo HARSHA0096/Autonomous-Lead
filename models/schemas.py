@@ -65,6 +65,15 @@ class CrawledPage(BaseModel):
     discovered_from: str | None = None
 
 
+class NavigationDecision(BaseModel):
+    url: str
+    action: Literal["selected", "skipped_duplicate", "skipped_irrelevant", "skipped_depth", "skipped_time", "skipped_page_limit", "skipped_robots"]
+    reason: str
+    depth: int = 0
+    priority_score: int = 0
+    discovered_from: str | None = None
+
+
 class CrawlSummary(BaseModel):
     """Stage 1 output per domain."""
 
@@ -77,6 +86,7 @@ class CrawlSummary(BaseModel):
     skipped_urls: dict[str, str] = Field(default_factory=dict)
     scraping_time_seconds: float = 0.0
     access_errors: list[str] = Field(default_factory=list)
+    navigation_decisions: list[NavigationDecision] = Field(default_factory=list)
 
 
 class CleanedPage(BaseModel):
@@ -102,6 +112,11 @@ class RegexCandidates(BaseModel):
         return list(dict.fromkeys(self.linkedin_in_urls + self.linkedin_company_urls))
 
 
+class CandidateEvidence(BaseModel):
+    source_url: str
+    evidence_snippet: str
+
+
 class TruncationRecord(BaseModel):
     """Explicit record of anything dropped or trimmed during preprocessing."""
 
@@ -123,6 +138,7 @@ class PreprocessedDomainData(BaseModel):
     combined_text: str = ""
     total_tokens: int = 0
     candidates: RegexCandidates = Field(default_factory=RegexCandidates)
+    candidate_evidence: dict[str, CandidateEvidence] = Field(default_factory=dict)
     truncation: TruncationRecord = Field(default_factory=TruncationRecord)
     sources: list[str] = Field(default_factory=list)
     page_statuses: dict[str, str] = Field(default_factory=dict)
@@ -144,6 +160,7 @@ class ClassifiedEmail(BaseModel):
     email: str
     category: EmailCategory = "other"
     source_url: str | None = None
+    ownership: Literal["first_party", "third_party"] = "first_party"
 
     @field_validator("email", mode="before")
     @classmethod
@@ -157,6 +174,7 @@ class ClassifiedEmail(BaseModel):
 class ContactPoints(BaseModel):
     emails: list[str] = Field(default_factory=list)
     classified_emails: list[ClassifiedEmail] = Field(default_factory=list)
+    third_party_emails: list[ClassifiedEmail] = Field(default_factory=list)
     sales_email: str | None = None
     support_email: str | None = None
     contact_page: str | None = None
@@ -215,6 +233,10 @@ class LeadershipMember(BaseModel):
     linkedin_url: str | None = None
     source_url: str | None = None
     evidence: str | None = None
+    evidence_type: Literal["company_website", "external_search"] = "company_website"
+    verification_status: Literal["verified", "unverified", "rejected"] = "unverified"
+    discovery_method: str = "website_crawl"
+    identity_verified: bool = False
 
     @field_validator("name")
     @classmethod
@@ -257,6 +279,53 @@ class ConfidenceBreakdown(BaseModel):
     access_penalty: float = 0.0
     attribution_penalty: float = 0.0
     total_score: float = 0.0
+    evidence_quality_score: float = 0.0
+    source_reliability_score: float = 0.0
+    verification_score: float = 0.0
+    completeness_score: float = 0.0
+    cross_source_agreement_score: float = 0.0
+    leadership_identity_score: float = 0.0
+    evidence_type_score: float = 0.0
+    ambiguity_penalty: float = 0.0
+    calculation_explanation: list[str] = Field(default_factory=list)
+
+
+class EvidenceConfidenceBreakdown(BaseModel):
+    evidence_quality: float = 0.0
+    source_reliability: float = 0.0
+    verification: float = 0.0
+    completeness: float = 0.0
+    cross_source_agreement: float = 0.0
+    identity_verification: float = 0.0
+    evidence_type: float = 0.0
+    ambiguity_penalty: float = 0.0
+    total_score: float = 0.0
+    explanation: list[str] = Field(default_factory=list)
+
+
+class EvidenceRecord(BaseModel):
+    fact_type: Literal[
+        "company_overview",
+        "product_or_service",
+        "primary_icp",
+        "customer_segment",
+        "buyer_persona",
+        "email",
+        "third_party_email",
+        "leadership",
+        "linkedin_profile",
+    ]
+    value: str
+    source_url: str
+    evidence_snippet: str
+    evidence_type: Literal["company_website", "external_search"] = "company_website"
+    verification_status: Literal["verified", "unverified", "rejected"] = "unverified"
+    confidence_score: float = Field(default=0.0, ge=0.0, le=1.0)
+    confidence_breakdown: EvidenceConfidenceBreakdown = Field(
+        default_factory=EvidenceConfidenceBreakdown
+    )
+    discovery_method: str = "website_crawl"
+    email_ownership: Literal["first_party", "third_party"] | None = None
 
 
 class DomainCostMetrics(BaseModel):
@@ -269,8 +338,26 @@ class DomainCostMetrics(BaseModel):
     total_time_seconds: float = 0.0
     estimated_cost_usd: float = 0.0
     would_be_cost_usd: float = 0.0
+    estimated_input_cost_usd: float = 0.0
+    estimated_output_cost_usd: float = 0.0
+    estimated_paid_cost_usd: float = 0.0
+    actual_billed_cost_usd: float | None = None
+    actual_billed_cost_known: bool = False
     free_tier: bool = True
     cost_note: str = "Estimated from provider token usage"
+    retry_count: int = 0
+    failed_requests: int = 0
+    usage_missing: bool = False
+    search_api_requests: int = 0
+    search_api_failures: int = 0
+    estimated_search_cost_usd: float | None = None
+    search_cost_known: bool = False
+    processing_time_seconds: float = 0.0
+    request_tokens_before_reduction: int = 0
+    request_tokens_after_reduction: int = 0
+    content_reduction_count: int = 0
+    reduction_reason: str | None = None
+    token_limit_retries: int = 0
 
 
 class LeadEnrichmentResult(BaseModel):
@@ -283,6 +370,8 @@ class LeadEnrichmentResult(BaseModel):
     target_audience: TargetAudience = Field(default_factory=TargetAudience)
     contact_points: ContactPoints = Field(default_factory=ContactPoints)
     leadership: list[LeadershipMember] = Field(default_factory=list)
+    external_leadership: list[LeadershipMember] = Field(default_factory=list)
+    evidence_records: list[EvidenceRecord] = Field(default_factory=list)
     confidence_score: float = Field(default=0.0, ge=0.0, le=1.0)
     sources: list[str] = Field(default_factory=list)
     scraping_status: Literal["success", "partial", "failed"] = "failed"
